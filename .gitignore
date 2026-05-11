@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Data (version with DVC instead)
+data/raw/
+data/processed/
+
+# Model artifacts (tracked by MLflow / DVC)
+model/checkpoints/
+mlruns/
+*.pkl
+*.joblib
+*.pt
+*.bin
+
+# RAG index
+rag/index/
+
+# Env
+.env
+*.env
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_meta
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Docker
+*.tar
