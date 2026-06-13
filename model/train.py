@@ -68,6 +68,79 @@ def train_baseline() -> Path:
         return model_path
 
 
+def train_transformer():
+    import numpy as np
+    import torch
+    from datasets import Dataset
+    from transformers import (
+        AutoModelForSequenceClassification, AutoTokenizer,
+        Trainer, TrainingArguments, DataCollatorWithPadding,
+    )
+    from sklearn.metrics import accuracy_score, f1_score
+
+    train_df, val_df = load_split("train"), load_split("val")
+    labels = sorted(train_df["category"].unique())
+    label2id = {l: i for i, l in enumerate(labels)}
+    id2label = {i: l for l, i in label2id.items()}
+
+    tok = AutoTokenizer.from_pretrained("distilbert-base-uncased")
+
+    def to_ds(df):
+        ds = Dataset.from_pandas(
+            df.assign(label=df["category"].map(label2id))[["ticket_text", "label"]]
+        )
+        return ds.map(
+            lambda b: tok(b["ticket_text"], truncation=True, max_length=256),
+            batched=True, remove_columns=["ticket_text"],
+        )
+
+    model = AutoModelForSequenceClassification.from_pretrained(
+        "distilbert-base-uncased",
+        num_labels=len(labels), label2id=label2id, id2label=id2label,
+    )
+
+    def metrics(p):
+        preds = np.argmax(p.predictions, axis=1)
+        return {
+            "accuracy": accuracy_score(p.label_ids, preds),
+            "macro_f1": f1_score(p.label_ids, preds, average="macro"),
+        }
+
+    args = TrainingArguments(
+        output_dir=str(ROOT / "model" / "checkpoints"),
+        num_train_epochs=3,
+        per_device_train_batch_size=16,
+        learning_rate=2e-5,
+        eval_strategy="epoch",
+        save_strategy="epoch",
+        load_best_model_at_end=True,
+        metric_for_best_model="macro_f1",
+        logging_steps=50,
+        fp16=torch.cuda.is_available(),
+        report_to="none",
+    )
+
+    os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", (ROOT / "mlruns").as_uri()))
+    mlflow.set_experiment("ticket-classifier")
+
+    with mlflow.start_run(run_name="distilbert-finetune"):
+        mlflow.log_params({"model": "distilbert-base-uncased", "epochs": 3, "lr": 2e-5, "max_length": 256})
+        trainer = Trainer(
+            model=model, args=args,
+            train_dataset=to_ds(train_df), eval_dataset=to_ds(val_df),
+            data_collator=DataCollatorWithPadding(tok), compute_metrics=metrics,
+        )
+        trainer.train()
+        ev = trainer.evaluate()
+        mlflow.log_metrics({"val_accuracy": ev["eval_accuracy"], "val_macro_f1": ev["eval_macro_f1"]})
+        print(f"val_accuracy={ev['eval_accuracy']:.4f}  val_macro_f1={ev['eval_macro_f1']:.4f}")
+
+        out = ROOT / "model" / "artifacts" / "distilbert"
+        trainer.save_model(out)
+        tok.save_pretrained(out)
+        print(f"Saved -> {out}")
+        
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["baseline", "transformer"], default="baseline")
@@ -76,11 +149,7 @@ def main() -> None:
     if args.mode == "baseline":
         train_baseline()
     else:
-        raise SystemExit(
-            "Transformer mode requires torch/transformers — install full "
-            "requirements.txt and implement fine-tune in Phase 2b."
-        )
-
+        train_transformer()
 
 if __name__ == "__main__":
     main()
